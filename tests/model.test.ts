@@ -219,6 +219,13 @@ test('buildRadar exposes the same board rows and summary counts', () => {
   assert.equal(radar.radar.rows[0]!.implied_value_usd, radar.board[0]!.implied_value_usd);
 });
 
+test('buildRadar exposes exact watchlist coverage for the evidence ledger', () => {
+  const present = baseProtocol({ slug: 'present' });
+  const absent = baseProtocol({ slug: 'absent' });
+  const result = buildRadar(snapshot([present, absent], ['present', 'missing']));
+  assert.equal(result.radar.watchlist_coverage, 1);
+});
+
 for (const [category, expected] of [
   ['Lending', 'Supply'],
   ['Dexs', 'liquidity'],

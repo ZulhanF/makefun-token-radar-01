@@ -293,6 +293,174 @@
     );
   }
 
+  // This panel is a reader-facing audit trail, not a second ranking model. Every number below is
+  // calculated from the same RADAR object that feeds the table. That makes provenance, coverage and
+  // missing-field caveats visible without a request, a copied note or a hidden side channel.
+  function finiteNumber(value) {
+    return typeof value === 'number' && isFinite(value) ? value : null;
+  }
+
+  function uniqueRows() {
+    var seen = Object.create(null);
+    var unique = 0;
+    DATA.rows.forEach(function (row) {
+      if (!seen[row.slug]) {
+        seen[row.slug] = true;
+        unique += 1;
+      }
+    });
+    return unique;
+  }
+
+  function qualityStats() {
+    var stats = {
+      rows: DATA.rows.length,
+      unique: uniqueRows(),
+      missingGrowth: 0,
+      missingAge: 0,
+      missingCategory: 0,
+      missingChain: 0,
+      invalidValue: 0,
+      peerless: 0,
+      live: DATA.live.length
+    };
+    DATA.rows.forEach(function (row) {
+      if (row.change_7d === null || row.change_7d === undefined || !isFinite(row.change_7d)) stats.missingGrowth += 1;
+      if (row.age_days === null || row.age_days === undefined || !isFinite(row.age_days)) stats.missingAge += 1;
+      if (!row.category) stats.missingCategory += 1;
+      if (!Array.isArray(row.chains) || row.chains.length === 0) stats.missingChain += 1;
+      if (finiteNumber(row.implied_value_usd) === null || row.implied_value_usd <= 0) stats.invalidValue += 1;
+      if (finiteNumber(row.peer_sample) === null || row.peer_sample <= 0) stats.peerless += 1;
+    });
+    return stats;
+  }
+
+  function coverageStats(stats) {
+    var watchlist = DATA.watchlist_size;
+    var board = DATA.board_size;
+    var early = DATA.early_size;
+    var live = DATA.live_size;
+    var unique = stats.unique;
+    var covered = DATA.watchlist_coverage;
+    var boardPct = board > 0 ? Math.round((unique / board) * 100) : 0;
+    var watchPct = watchlist > 0 ? Math.round((covered / watchlist) * 100) : 0;
+    return {
+      board: board,
+      unique: unique,
+      watchlist: watchlist,
+      covered: covered,
+      boardPct: boardPct,
+      watchPct: watchPct,
+      early: early,
+      live: live,
+      consistent: board === DATA.rows.length && unique === DATA.rows.length
+    };
+  }
+
+  function confidenceLabel(row, stats) {
+    if (!row) return 'No selected row';
+    var points = 0;
+    if (row.peer_sample >= 12) points += 2;
+    else if (row.peer_sample >= 4) points += 1;
+    if (row.change_7d !== null && row.change_7d !== undefined) points += 1;
+    if (row.age_days !== null && row.age_days !== undefined) points += 1;
+    if (row.chains && row.chains.length > 1) points += 1;
+    if (stats.invalidValue === 0) points += 1;
+    if (points >= 6) return 'High diagnostic coverage';
+    if (points >= 4) return 'Medium diagnostic coverage';
+    return 'Limited diagnostic coverage';
+  }
+
+  function confidenceNote(row, stats) {
+    if (!row) return 'Select a row to inspect how much of its evidence is present.';
+    var notes = [];
+    if (row.peer_sample > 0) notes.push(row.peer_sample + ' live peers fit the multiple');
+    else notes.push('no same-category live peers fit the multiple');
+    if (row.change_7d === null || row.change_7d === undefined) notes.push('growth is unreported');
+    else notes.push('seven-day growth is reported');
+    if (row.age_days === null || row.age_days === undefined) notes.push('age uses the model fallback');
+    else notes.push('listed age is available');
+    if (stats.invalidValue > 0) notes.push(stats.invalidValue + ' board values need review');
+    return notes.join('; ') + '.';
+  }
+
+  function rankRationale(row) {
+    if (!row) return 'The ranked board will show a deterministic rationale for each row.';
+    var reasons = [];
+    var growth = finiteNumber(row.growth_multiplier);
+    var maturity = finiteNumber(row.maturity_multiplier);
+    var breadth = finiteNumber(row.breadth_multiplier);
+    if (row.rank === 1) reasons.push('highest recomputed implied value');
+    else reasons.push('rank ' + row.rank + ' after descending implied value');
+    if (growth !== null) reasons.push((growth >= 1 ? 'positive' : 'negative') + ' growth multiplier ' + growth.toFixed(3) + 'x');
+    if (maturity !== null) reasons.push('maturity ' + maturity.toFixed(3) + 'x');
+    if (breadth !== null && breadth > 1) reasons.push('multi-chain breadth ' + breadth.toFixed(3) + 'x');
+    if (row.peer_sample > 0) reasons.push(row.peer_sample + ' same-category live peers');
+    return reasons.join(' · ') + '.';
+  }
+
+  function auditMetric(label, value, detail, tone) {
+    return el('div', { class: 'audit-metric ' + (tone || '') },
+      el('span', { class: 'sub', text: label }),
+      el('b', { class: 'num', text: value }),
+      el('small', { text: detail })
+    );
+  }
+
+  function auditList(title, items) {
+    return el('div', { class: 'audit-list' },
+      el('h3', { text: title }),
+      el('ul', null, items.map(function (item) {
+        return el('li', null, el('span', { class: 'sub', text: item[0] }), el('b', { class: 'num', text: item[1] }));
+      }))
+    );
+  }
+
+  function evidencePanel() {
+    var stats = qualityStats();
+    var coverage = coverageStats(stats);
+    var selected = DATA.rows.filter(function (row) { return row.slug === state.selected; })[0] || DATA.rows[0];
+    var issueCount = stats.missingGrowth + stats.missingAge + stats.missingCategory + stats.missingChain + stats.peerless;
+    var issueLabel = issueCount === 0 ? 'complete' : issueCount + ' field flags';
+    var qualityTone = stats.invalidValue === 0 && stats.unique === stats.rows ? 'good' : 'warn';
+    return el('section', { class: 'panel audit', 'aria-labelledby': 'audit-title' },
+      el('div', { class: 'audit-head' },
+        el('div', null,
+          el('span', { class: 'brand-name', text: 'Evidence ledger' }),
+          el('h2', { id: 'audit-title', text: 'Snapshot & validation' }),
+          el('p', { class: 'sub', text: 'A compact readout of what the snapshot contains, what the board covers and why the ranking is only an estimate.' })
+        ),
+        el('span', { class: 'audit-badge ' + qualityTone, text: issueLabel })
+      ),
+      el('div', { class: 'audit-grid' },
+        auditMetric('Provenance', DATA.as_of, DATA.source || 'source not recorded', 'wide'),
+        auditMetric('Board coverage', coverage.unique + ' / ' + coverage.board, coverage.consistent ? 'unique rows and declared size agree' : 'declared size differs from rows', coverage.consistent ? 'good' : 'warn'),
+        auditMetric('Watchlist floor', coverage.covered + ' / ' + coverage.watchlist, coverage.watchPct + '% of the declared watchlist appears in rows', coverage.watchPct === 100 ? 'good' : 'warn'),
+        auditMetric('Peer evidence', selected ? String(selected.peer_sample) : 'n/a', selected ? 'same-category live peers for selected row' : 'select a row for peer context', ''),
+        auditMetric('Diagnostic confidence', confidenceLabel(selected, stats), confidenceNote(selected, stats), ''),
+        auditMetric('Early radar', String(coverage.early), 'pre-token rows below the floor', ''),
+        auditMetric('Live set aside', String(coverage.live), 'token-marked protocols not ranked here', '')
+      ),
+      el('div', { class: 'audit-columns' },
+        auditList('Data quality', [
+          ['Missing 7d growth', String(stats.missingGrowth)],
+          ['Missing listed age', String(stats.missingAge)],
+          ['Missing category', String(stats.missingCategory)],
+          ['Missing chain', String(stats.missingChain)],
+          ['Peerless rows', String(stats.peerless)],
+          ['Invalid implied values', String(stats.invalidValue)]
+        ]),
+        auditList('Selected rank rationale', [
+          ['Protocol', selected ? selected.name : 'none selected'],
+          ['Rank', selected ? String(selected.rank) + ' / ' + coverage.board : 'n/a'],
+          ['TVL', selected ? fmtUsd(selected.tvl_usd) : 'n/a'],
+          ['Claim', rankRationale(selected)]
+        ])
+      ),
+      el('p', { class: 'audit-foot sub', text: 'Confidence is a coverage diagnostic, not a probability of a token launch or a promise of value. Missing fields remain visible rather than being silently treated as facts.' })
+    );
+  }
+
   var dialog = el('dialog', { class: 'detail', id: 'detail', 'aria-labelledby': 'detail-title' });
   dialog.addEventListener('close', function () { state.selected = null; writeHash(); });
 
@@ -348,7 +516,10 @@
     shell.appendChild(lede());
     shell.appendChild(controls());
     shell.appendChild(state.tab === 'pre-token' ? boardTable() : liveTable());
-    if (state.tab === 'pre-token') shell.appendChild(modelPanel());
+    if (state.tab === 'pre-token') {
+      shell.appendChild(evidencePanel());
+      shell.appendChild(modelPanel());
+    }
     app.appendChild(shell);
     app.setAttribute('aria-busy', 'false');
     if (!dialog.isConnected) app.appendChild(dialog);
