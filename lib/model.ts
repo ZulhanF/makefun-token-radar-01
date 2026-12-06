@@ -390,7 +390,11 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
 export function liveRows(snapshot: Snapshot): LiveRow[] {
   return snapshot.protocols
     .filter((p) => !isPreToken(p) && p.category !== 'CEX')
-    .sort((a, b) => (b.mcap_usd ?? 0) - (a.mcap_usd ?? 0) || b.tvl_usd - a.tvl_usd)
+    .sort((a, b) =>
+      (b.mcap_usd ?? 0) - (a.mcap_usd ?? 0) ||
+      b.tvl_usd - a.tvl_usd ||
+      (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0),
+    )
     .slice(0, LIVE_ROWS)
     .map((p) => ({
       slug: p.slug,

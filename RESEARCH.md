@@ -1,4 +1,4 @@
-# Research checkpoint
+Tests are run with Node's built-in test runner in the development workspace; the competition entrypoint itself uses only the standard Node runtime.
 
 Competition: make.fun `token-radar-01`.
 
